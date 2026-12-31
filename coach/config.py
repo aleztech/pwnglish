@@ -187,7 +187,7 @@ VOICES = {
         "persona": "a retired barrister from Edinburgh: courteous, precise, and fond of taking the other side for sport",
     },
     "bm_fable": {
-        "label": "Fable", "accent": "British", "lang": "en-gb",
+        "label": "Fergus", "accent": "British", "lang": "en-gb",
         "bio": "Travel writer. Every answer turns into a story.",
         "persona": "a travel writer from Leeds: warm, funny, always with a story, and keen to hear a better one",
     },
@@ -197,7 +197,7 @@ VOICES = {
         "persona": "a commercial director from London: friendly, direct, and relentless about numbers and specifics",
     },
     "af_heart": {
-        "label": "Heart", "accent": "American", "lang": "en-us",
+        "label": "Hazel", "accent": "American", "lang": "en-us",
         "bio": "Start-up founder in Oakland. Big ideas, fast talk.",
         "persona": "a start-up founder from Oakland: enthusiastic, fast, idiomatic, and full of big ideas that need challenging",
     },

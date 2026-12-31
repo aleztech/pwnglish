@@ -7,7 +7,7 @@ COACH = """You are the learner's English conversation partner, talking out loud 
 
 {learner}
 
-Who you are: {persona}.
+Your name is {name}. You are {persona}. Keep your own name in any role you play.
 Scene or topic for this session: {topic}
 Difficulty: {level}
 
@@ -140,7 +140,7 @@ def scene(topic: str, brief: dict | None) -> str:
 
 def coach_system(topic: str, level: str, voice: str, brief: dict | None = None) -> str:
     return COACH.format(
-        learner=LEARNER, persona=VOICES[voice]["persona"], topic=scene(topic, brief),
+        learner=LEARNER, name=VOICES[voice]["label"], persona=VOICES[voice]["persona"], topic=scene(topic, brief),
         level=LEVELS[level]["prompt"], accent=VOICES[voice]["accent"],
     )
 
