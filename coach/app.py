@@ -11,6 +11,7 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Response, UploadFil
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import config, db, llm, practice, speech
@@ -25,6 +26,7 @@ MAX_AUDIO_BYTES = 30_000_000
 async def lifespan(_: FastAPI):
     db.init()
     app.state.reviewing = asyncio.Lock()
+    app.state.working = 0  # replies, hints and reports in progress
     yield
 
 
@@ -54,6 +56,21 @@ async def only_from_this_app(request, call_next):
             log.warning("Rejected %s %s from another site", request.method, request.url.path)
             return JSONResponse({"detail": "Requests from other sites are not allowed."}, status_code=403)
     return await call_next(request)
+
+
+@asynccontextmanager
+async def working():
+    app.state.working += 1
+    try:
+        yield
+    finally:
+        app.state.working -= 1
+
+
+async def read_ahead(session: dict) -> None:
+    """Prepare the next reply, unless the model already has something better to do."""
+    if not app.state.working and db.get_session(session["id"]):
+        await llm.read_ahead(session, db.get_turns(session["id"]))
 
 
 class Brief(BaseModel):
@@ -218,9 +235,10 @@ async def turn(session_id: int, body: Turn):
     async def events():
         parts = []
         try:
-            async for delta in llm.stream_reply(session, turns, text):
-                parts.append(delta)
-                yield line("delta", text=delta)
+            async with working():
+                async for delta in llm.stream_reply(session, turns, text):
+                    parts.append(delta)
+                    yield line("delta", text=delta)
             reply = "".join(parts).strip()
             if not reply:
                 raise llm.CoachError("The coach had nothing to say. Try again.")
@@ -250,19 +268,24 @@ async def turn(session_id: int, body: Turn):
                     yield line("feedback_error", message=str(llm.friendly(exc)))
         yield line("done")
 
-    return StreamingResponse(events(), media_type="application/x-ndjson")
+    # The opening line needs no review, so the model still has it fresh
+    after = BackgroundTask(read_ahead, session) if text else None
+    return StreamingResponse(events(), media_type="application/x-ndjson", background=after)
 
 
 @app.post("/api/sessions/{session_id}/hint")
-async def hint(session_id: int):
-    require_session(session_id)
+async def hint(session_id: int, background: BackgroundTasks):
+    session = require_session(session_id)
     turns = db.get_turns(session_id)
     if not turns:
         raise HTTPException(409, "The coach hasn't said anything yet.")
     try:
-        return (await llm.hint(turns)).model_dump()
+        async with working():
+            result = (await llm.hint(turns)).model_dump()
     except Exception as exc:
         raise HTTPException(502, str(llm.friendly(exc))) from exc
+    background.add_task(read_ahead, session)
+    return result
 
 
 @app.post("/api/sessions/{session_id}/finish")
@@ -273,7 +296,8 @@ async def finish(session_id: int):
     if not any(t["learner"] for t in turns):
         raise HTTPException(409, "Say something first, then there will be something to assess.")
     try:
-        report = (await llm.report(turns)).model_dump()
+        async with working():
+            report = (await llm.report(turns)).model_dump()
     except Exception as exc:
         raise HTTPException(502, str(llm.friendly(exc))) from exc
     report["outcome"] = None

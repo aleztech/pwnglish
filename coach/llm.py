@@ -13,6 +13,10 @@ log = logging.getLogger("coach.llm")
 
 # Same context size on every call: changing it makes Ollama reload the model
 CONTEXT_TOKENS = 16384
+# What the coach remembers word for word: how it started and the latest exchanges. Reading more
+# would take longer than the learner takes to answer. The report still covers much more.
+OPENING_TURNS = 3
+RECENT_TURNS = 16
 # Room for the transcript in the report prompt, leaving space for the answer
 REPORT_CHARS = 36_000
 
@@ -78,20 +82,42 @@ def request_body(messages: list[dict], max_tokens: int, temperature: float, **ex
     }
 
 
-def build_messages(turns: list[dict], learner_text: str | None) -> list[dict]:
+def build_messages(turns: list[dict]) -> list[dict]:
     messages = []
     for turn in turns:
         messages.append({"role": "user", "content": turn["learner"] or "[START]"})
         messages.append({"role": "assistant", "content": turn["coach"]})
-    messages.append({"role": "user", "content": learner_text or "[START]"})
     return messages
+
+
+def conversation(session: dict, turns: list[dict]) -> list[dict]:
+    """The system prompt and the exchanges the coach remembers."""
+    if len(turns) > OPENING_TURNS + RECENT_TURNS:
+        turns = turns[:OPENING_TURNS] + turns[-RECENT_TURNS:]
+    system = prompts.coach_system(session["topic"], session["level"], session["voice"], session["brief"])
+    return [{"role": "system", "content": system}, *build_messages(turns)]
+
+
+async def read_ahead(session: dict, turns: list[dict]) -> None:
+    """Have the model read the conversation while the learner listens and thinks.
+
+    A review makes it forget what it had read, and reading it all again takes many seconds. Done
+    now, the next reply starts almost at once.
+    """
+    try:
+        async with client() as http:
+            body = request_body(conversation(session, turns), 1, 0, stream=False)
+            response = await http.post("/api/chat", json=body)
+        response.raise_for_status()
+        log.info("read ahead tokens=%s", response.json().get("prompt_eval_count"))
+    except httpx.HTTPError as exc:
+        log.warning("Could not read ahead: %s: %s", type(exc).__name__, exc)
 
 
 async def stream_reply(
     session: dict, turns: list[dict], learner_text: str | None
 ) -> AsyncIterator[str]:
-    system = prompts.coach_system(session["topic"], session["level"], session["voice"], session["brief"])
-    messages = [{"role": "system", "content": system}, *build_messages(turns, learner_text)]
+    messages = [*conversation(session, turns), {"role": "user", "content": learner_text or "[START]"}]
     body = request_body(messages, 600, 0.8, stream=True)
     final = {}
     async with client() as http, http.stream("POST", "/api/chat", json=body) as response:

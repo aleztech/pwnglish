@@ -82,7 +82,11 @@ def test_requests_sent_to_the_model(api):
     turn(api, sid)
     STUB.requests.clear()
     turn(api, sid, "He don't want to pay.")
-    chat, review = STUB.requests  # the reply goes first, then the review
+    chat, review, ahead = STUB.requests  # the reply goes first, then the review
+    # Then it reads what the next reply will start with, word for word
+    assert ahead["options"]["num_predict"] == 1 and ahead["messages"][:-1] == chat["messages"]
+    turn(api, sid, "Fair enough.")
+    assert STUB.requests[3]["messages"][:-1] == ahead["messages"]
 
     assert chat["stream"] and not review["stream"]
     assert chat["model"] == review["model"] == config.MODEL
@@ -425,3 +429,24 @@ def test_endless_recordings_are_cut_short(monkeypatch):
         out.writeframes(bytes(2 * 16000 * 3))
     with pytest.raises(speech.SpeechError, match="longer than"):
         speech.decode(recording.getvalue())
+
+
+def test_coach_remembers_the_start_and_the_latest_of_a_long_conversation():
+    session = {"topic": "sales", "level": "steady", "voice": "bm_fable", "brief": None}
+    turns = [{"learner": f"said {i}", "coach": "Go on."} for i in range(100)]
+    system, *messages = llm.conversation(session, turns)
+    said = [m["content"] for m in messages if m["role"] == "user"]
+    assert said[:4] == ["said 0", "said 1", "said 2", "said 84"] and said[-1] == "said 99"
+    assert "Fergus" in system["content"]
+
+
+def test_a_failed_read_ahead_goes_unnoticed(api, monkeypatch):
+    sid = start(api)
+    turn(api, sid)
+
+    async def broken(*_):
+        monkeypatch.setattr(config, "OLLAMA_URL", "http://127.0.0.1:1")
+        return llm.Feedback.model_validate(stub_api.FEEDBACK)
+
+    monkeypatch.setattr(llm, "review", broken)
+    assert kinds(turn(api, sid, "He don't want to pay.")) == ["reply", "feedback", "done"]
