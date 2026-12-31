@@ -13,6 +13,7 @@ from . import config
 log = logging.getLogger("coach.speech")
 
 SAMPLE_RATE = 16000
+MAX_MINUTES = 15  # a small compressed file can hold hours of sound
 TIMEOUT = 60  # seconds, enough for a first load or a long answer
 MIN_SECONDS = 0.4
 MIN_LEVEL = 0.003  # RMS below this is silence, where Whisper tends to invent text
@@ -51,11 +52,15 @@ def models_ready() -> bool:
 def decode(audio: bytes) -> np.ndarray:
     """Any browser recording to 16 kHz mono float32."""
     resampler = av.AudioResampler(format="flt", layout="mono", rate=SAMPLE_RATE)
-    chunks = []
+    chunks, samples = [], 0
     try:
         with av.open(io.BytesIO(audio)) as recording:
             for frame in recording.decode(audio=0):
-                chunks += resampler.resample(frame)
+                for chunk in resampler.resample(frame):
+                    chunks.append(chunk)
+                    samples += chunk.samples
+                if samples > MAX_MINUTES * 60 * SAMPLE_RATE:
+                    raise SpeechError(f"That recording is longer than {MAX_MINUTES} minutes. Try a shorter answer.")
             chunks += resampler.resample(None)
     except (av.FFmpegError, IndexError, ValueError) as exc:
         log.warning("Unreadable recording: %s: %s", type(exc).__name__, exc)

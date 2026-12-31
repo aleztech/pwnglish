@@ -6,8 +6,9 @@ from contextlib import contextmanager
 from . import config
 
 SCHEMA = """
+-- AUTOINCREMENT: the id of something deleted is never given to something new
 CREATE TABLE IF NOT EXISTS sessions (
-    id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     topic TEXT NOT NULL,
     level TEXT NOT NULL,
@@ -17,7 +18,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     retry_of INTEGER         -- the earlier attempt at the same conversation
 );
 CREATE TABLE IF NOT EXISTS turns (
-    id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     session_id INTEGER NOT NULL REFERENCES sessions(id),
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     learner TEXT,            -- NULL for the coach's opening line
@@ -45,6 +46,8 @@ def connect():
     config.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(config.DB_PATH)
     con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
+    con.execute("PRAGMA secure_delete = ON")  # overwrite what is deleted on disk too
     try:
         with con:
             yield con
@@ -60,11 +63,30 @@ def init() -> None:
         for name, kind in (("brief", "TEXT"), ("retry_of", "INTEGER")):
             if name not in columns:
                 con.execute(f"ALTER TABLE sessions ADD COLUMN {name} {kind}")
+        _stop_reusing_ids(con)
         _forget_unanswered(con)
         # Sessions from before practice existed
         if not con.execute("SELECT 1 FROM cards LIMIT 1").fetchone():
             for row in con.execute("SELECT learner, feedback FROM turns WHERE feedback IS NOT NULL"):
                 _add_cards(con, row["learner"], json.loads(row["feedback"]))
+
+
+def _stop_reusing_ids(con: sqlite3.Connection) -> None:
+    """Rebuild tables made before their ids were AUTOINCREMENT, keeping every row."""
+    for table in ("sessions", "turns"):
+        sql = con.execute("SELECT sql FROM sqlite_master WHERE name = ?", (table,)).fetchone()["sql"]
+        if "AUTOINCREMENT" in sql:
+            continue
+        columns = sql[sql.index("("):].replace("INTEGER PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT", 1)
+        con.executescript(f"""PRAGMA foreign_keys = OFF;
+            BEGIN;
+            CREATE TABLE {table}_new {columns};
+            INSERT INTO {table}_new SELECT * FROM {table};
+            DROP TABLE {table};
+            ALTER TABLE {table}_new RENAME TO {table};
+            COMMIT;
+            PRAGMA foreign_keys = ON;""")
+    con.executescript(SCHEMA)  # the index went with the old table
 
 
 # Days until a card returns after 1, 2, 3... correct answers in a row
@@ -78,7 +100,8 @@ def _add_cards(con: sqlite3.Connection, said: str, feedback: dict) -> None:
         con.execute(
             """INSERT INTO cards (original, better, said, correction) VALUES (?, ?, ?, ?)
                ON CONFLICT (original, better) DO UPDATE SET
-               times = times + 1, box = 0, due_at = datetime('now'), said = excluded.said""",
+               times = times + 1, box = 0, due_at = datetime('now'), said = excluded.said,
+               correction = excluded.correction""",
             (c["original"].strip().lower(), c["better"].strip(), said, json.dumps(c)),
         )
 
@@ -170,7 +193,6 @@ def _decode(row: sqlite3.Row, *fields: str) -> dict:
 
 def _forget_unanswered(con: sqlite3.Connection) -> None:
     """Conversations nobody answered aren't listed anywhere, so don't keep their notes either."""
-    con.execute("PRAGMA secure_delete = ON")
     old = """SELECT id FROM sessions s WHERE created_at < datetime('now', '-1 hour') AND NOT EXISTS
              (SELECT 1 FROM turns WHERE session_id = s.id AND learner IS NOT NULL)"""
     con.execute(f"DELETE FROM turns WHERE session_id IN ({old})")
@@ -195,18 +217,31 @@ def get_session(session_id: int) -> dict | None:
 
 
 def delete_session(session_id: int) -> None:
-    """Remove a conversation and the cards that quote it."""
+    """Remove a conversation and the cards that quote it.
+
+    Every attempt at the learner's own meeting carries the same notes, so they all go together.
+    """
     with connect() as con:
-        con.execute("PRAGMA secure_delete = ON")  # overwrite it on disk too
-        con.execute(
-            "DELETE FROM cards WHERE said IN (SELECT learner FROM turns WHERE session_id = ?)", (session_id,)
-        )
-        con.execute("UPDATE sessions SET retry_of = NULL WHERE retry_of = ?", (session_id,))
-        con.execute("DELETE FROM turns WHERE session_id = ?", (session_id,))
-        con.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+        ids = {session_id}
+        if con.execute("SELECT brief FROM sessions WHERE id = ?", (session_id,)).fetchone()["brief"]:
+            links = con.execute("SELECT id, retry_of FROM sessions WHERE retry_of IS NOT NULL").fetchall()
+            size = 0
+            while size != len(ids):
+                size = len(ids)
+                for link in links:
+                    if ids & {link["id"], link["retry_of"]}:
+                        ids |= {link["id"], link["retry_of"]}
+        for each in ids:
+            con.execute(
+                "DELETE FROM cards WHERE said IN (SELECT learner FROM turns WHERE session_id = ?)", (each,)
+            )
+            con.execute("UPDATE sessions SET retry_of = NULL WHERE retry_of = ?", (each,))
+            con.execute("DELETE FROM turns WHERE session_id = ?", (each,))
+            con.execute("DELETE FROM sessions WHERE id = ?", (each,))
 
 
 def add_turn(session_id: int, learner: str | None, coach: str) -> int:
+    """Fails with sqlite3.IntegrityError if the conversation was deleted meanwhile."""
     with connect() as con:
         cur = con.execute(
             "INSERT INTO turns (session_id, learner, coach) VALUES (?, ?, ?)",
@@ -217,8 +252,10 @@ def add_turn(session_id: int, learner: str | None, coach: str) -> int:
 
 def save_feedback(turn_id: int, feedback: dict) -> None:
     with connect() as con:
-        con.execute("UPDATE turns SET feedback = ? WHERE id = ?", (json.dumps(feedback), turn_id))
         row = con.execute("SELECT learner FROM turns WHERE id = ?", (turn_id,)).fetchone()
+        if not row:
+            return  # deleted while it was being reviewed: leave nothing behind
+        con.execute("UPDATE turns SET feedback = ? WHERE id = ?", (json.dumps(feedback), turn_id))
         _add_cards(con, row["learner"], feedback)
 
 

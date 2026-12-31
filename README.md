@@ -13,7 +13,7 @@ It is aimed at Spanish speakers who already work in English (B2+/C1) and want to
 - **Your real meeting:** say who you are meeting and what you want, and paste your notes. The coach plays the other side and goes for the weak points.
 - **A verdict:** scenes with something at stake end with the other side telling you whether you convinced them, what moved them and where you lost ground.
 - **Try it again:** repeat the same conversation and compare both attempts: what you patched, what is still open and how each one ended.
-- **Your notes stay yours:** they are saved only on the computer running the app, and deleting a conversation deletes its notes and findings.
+- **Your notes stay yours:** they are saved only on the computer running the app, and deleting a meeting deletes every attempt at it, with its notes and findings.
 - **Six animated coaches:** each with their own voice, temper and colour. Their mouth follows the sound, and they react while you talk.
 - **Twenty scenes and topics:** defend a critical finding to a sceptical CISO, take the 3 a.m. ransomware call, face a journalist, resist a vishing call or just talk about the weekend.
 - **Three paces:** Steady, Stretch and Native.

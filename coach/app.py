@@ -2,8 +2,10 @@
 import asyncio
 import json
 import logging
+import sqlite3
 from contextlib import asynccontextmanager
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -39,6 +41,19 @@ async def always_revalidate(request, call_next):
     response = await call_next(request)
     response.headers.setdefault("Cache-Control", "no-cache")
     return response
+
+
+@app.middleware("http")
+async def only_from_this_app(request, call_next):
+    """Without a login, any website the learner opens could otherwise act on their data."""
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        site, origin = request.headers.get("sec-fetch-site"), request.headers.get("origin")
+        foreign = site not in ("same-origin", "none") if site else (
+            origin is not None and urlsplit(origin).netloc != request.headers.get("host"))
+        if foreign:
+            log.warning("Rejected %s %s from another site", request.method, request.url.path)
+            return JSONResponse({"detail": "Requests from other sites are not allowed."}, status_code=403)
+    return await call_next(request)
 
 
 class Brief(BaseModel):
@@ -213,7 +228,11 @@ async def turn(session_id: int, body: Turn):
             yield line("error", message=str(llm.friendly(exc)))
             return
         # Saved only once complete, so a failed turn can simply be retried
-        turn_id = db.add_turn(session_id, text, reply)
+        try:
+            turn_id = db.add_turn(session_id, text, reply)
+        except sqlite3.IntegrityError:
+            yield line("error", message="That conversation was deleted.")
+            return
 
         if not text:
             yield line("reply", turn_id=turn_id, text=reply)

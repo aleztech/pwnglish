@@ -1,6 +1,8 @@
 """End to end through the HTTP API against a stand-in for Ollama."""
 import hashlib
 import json
+import wave
+import io
 import socket
 import threading
 import time
@@ -357,8 +359,14 @@ def test_older_databases_are_upgraded(tmp_path, monkeypatch):
     with db.connect() as con:
         con.execute("CREATE TABLE sessions (id INTEGER PRIMARY KEY, created_at TEXT, topic TEXT, level TEXT, voice TEXT, report TEXT)")
         con.execute("INSERT INTO sessions VALUES (1, 'x', 'sales', 'steady', 'bf_emma', NULL)")
+        con.execute("CREATE TABLE turns (id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES sessions(id), created_at TEXT, learner TEXT, coach TEXT NOT NULL, feedback TEXT)")
+        con.execute("INSERT INTO turns VALUES (7, 1, 'x', 'Hello.', 'Hi.', NULL)")
     db.init()
-    assert db.get_session(1)["brief"] is None
+    db.init()
+    assert db.get_session(1)["brief"] is None and db.get_turns(1)[0]["learner"] == "Hello."
+    db.delete_session(1)
+    assert db.create_session("sales", "steady", "bf_emma") == 2
+    assert db.add_turn(2, None, "Hi.") == 8
 
 
 def test_notes_of_an_unanswered_meeting_are_forgotten(api):
@@ -370,3 +378,50 @@ def test_notes_of_an_unanswered_meeting_are_forgotten(api):
         con.execute("UPDATE sessions SET created_at = datetime('now', '-2 hours') WHERE id = ?", (old,))
     start(api)
     assert db.get_session(old) is None and db.get_session(recent)
+
+
+def test_deleting_a_meeting_deletes_every_attempt(api):
+    first = api.post("/api/sessions", json=MEETING).json()["id"]
+    turn(api, first)
+    second = api.post(f"/api/sessions/{first}/retry").json()["id"]
+    third = api.post(f"/api/sessions/{second}/retry").json()["id"]
+    turn(api, third, "He don't want to pay.")
+    assert api.delete(f"/api/sessions/{second}").status_code == 204
+    assert not any(db.get_session(s) for s in (first, second, third))
+    assert api.get("/api/practice").json()["total"] == 0
+    assert b"retail client" not in config.DB_PATH.read_bytes()
+
+
+def test_answer_in_progress_when_the_conversation_is_deleted(api, monkeypatch):
+    sid = start(api)
+    turn(api, sid)
+    original = llm.stream_reply
+
+    async def deleted_meanwhile(*args):
+        async for part in original(*args):
+            yield part
+        db.delete_session(sid)
+
+    monkeypatch.setattr(llm, "stream_reply", deleted_meanwhile)
+    assert kinds(turn(api, sid, "He don't want to pay."))[-1] == "error"
+    db.save_feedback(999, stub_api.FEEDBACK)  # its turn is gone
+    assert api.get("/api/practice").json()["total"] == 0
+
+
+@pytest.mark.parametrize("headers, status", [
+    ({"Sec-Fetch-Site": "cross-site"}, 403), ({"Sec-Fetch-Site": "same-site"}, 403),
+    ({"Origin": "https://evil.example"}, 403), ({"Origin": "null"}, 403),
+    ({"Sec-Fetch-Site": "same-origin"}, 201), ({"Origin": "http://testserver"}, 201), ({}, 201)])
+def test_other_websites_cannot_act_for_the_learner(api, headers, status):
+    body = {"topic": "sales", "level": "steady", "voice": "bf_emma"}
+    assert api.post("/api/sessions", json=body, headers=headers).status_code == status
+
+
+def test_endless_recordings_are_cut_short(monkeypatch):
+    monkeypatch.setattr(speech, "MAX_MINUTES", 1 / 60)
+    recording = io.BytesIO()
+    with wave.open(recording, "wb") as out:
+        out.setnchannels(1), out.setsampwidth(2), out.setframerate(16000)
+        out.writeframes(bytes(2 * 16000 * 3))
+    with pytest.raises(speech.SpeechError, match="longer than"):
+        speech.decode(recording.getvalue())

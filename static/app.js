@@ -606,15 +606,16 @@ async function tryAgain(id) {
   } catch (error) { notice(error.message); }
 }
 
-async function remove(id) {
-  if (!confirm("Delete this conversation, its notes and its findings? This can't be undone.")) return false;
+async function remove(id, meeting) {
+  if (!confirm(meeting ? "Delete every attempt at this meeting, with your notes and the findings? This can't be undone."
+    : "Delete this conversation and its findings? This can't be undone.")) return false;
   try {
     await api(`/api/sessions/${id}`, { method: "DELETE" });
     return true;
   } catch (error) { notice(error.message); return false; }
 }
 
-function renderReport({ id, voice, aim, comparison, report: r }) {
+function renderReport({ id, voice, aim, brief, comparison, report: r }) {
   const portrait = face(voice, options.voices[voice].label);
   const o = r.outcome;
   const level = section("How your English sounded", el("p", { className: "level", textContent: r.estimated_level }), el("p", { textContent: r.fluency_assessment }));
@@ -639,7 +640,7 @@ function renderReport({ id, voice, aim, comparison, report: r }) {
         button("Try it again", "primary", () => tryAgain(id)),
         el("a", { className: "ghost", href: "#/practice", textContent: "Patch your findings" }),
         el("a", { className: "ghost", href: "#/home", textContent: "Start another conversation" }),
-        button("Delete", "link", async () => { if (await remove(id)) location.hash = "/progress"; }))));
+        button("Delete", "link", async () => { if (await remove(id, brief)) location.hash = "/progress"; }))));
   mic.stop(true);
   player.stop();
   session = null;
@@ -815,7 +816,7 @@ async function openProgress() {
         el("tbody", {}, ...[...p.sessions].reverse().map((s) => el("tr", {},
           el("td", {}, button(s.who ?? options.topics[s.topic]?.label ?? s.topic, "", () => { location.hash = `/session-${s.id}`; })), cell(day(s.created_at)),
           cell(options.voices[s.voice]?.label, "hide-small"), cell(s.words.toLocaleString("en-GB"), "num"), cell(s.rate, "num"), cell(s.level, "num level"), cell(DECISIONS[s.decision], "hide-small"),
-          el("td", { className: "num" }, button("Delete", "link", async () => { if (await remove(s.id)) openProgress(); }))))))))))));
+          el("td", { className: "num" }, button("Delete", "link", async () => { if (await remove(s.id, s.who)) openProgress(); }))))))))))));
 }
 
 // ---------- Home and navigation ----------
