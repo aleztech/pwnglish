@@ -1,0 +1,26 @@
+[project]
+name = "pwnglish"
+version = "0.1.0"
+description = "Voice-based English conversation coach for cybersecurity"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "httpx>=0.28",
+  "fastapi>=0.135",
+  "uvicorn>=0.35",
+  "python-multipart>=0.0.20",
+  "python-dotenv>=1.1",
+  "kokoro-onnx>=0.6.1",
+  # Whisper on the GPU of Apple Silicon; on the processor everywhere else
+  "mlx-whisper>=0.4.3; sys_platform == 'darwin' and platform_machine == 'arm64'",
+  "faster-whisper>=1.1; sys_platform != 'darwin' or platform_machine != 'arm64'",
+  "av>=14",
+  "numpy>=2",
+  "soundfile>=0.13",
+]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#7a1f4b">
+<title>Pwnglish</title>
+<meta name="description" content="Your English coach for cybersecurity, running on your own machine.">
+<meta name="apple-mobile-web-app-title" content="Pwnglish">
+<link rel="icon" href="/static/icon.svg">
+<link rel="apple-touch-icon" href="/static/icon-180.png">
+<link rel="manifest" href="/static/manifest.webmanifest">
+<link rel="stylesheet" href="/static/style.css?v=7">
+</head>
+<body data-view="home" data-coach="bf_emma">
+<header id="top">
+  <a class="brand" href="#/home"><img src="/static/icon.svg" alt="" width="30" height="30">Pwnglish</a>
+  <nav aria-label="Main">
+    <a href="#/home">Talk</a>
+    <a href="#/practice">Patch<span id="due" hidden></span></a>
+    <a href="#/progress">Progress</a>
+  </nav>
+</header>
+<p id="notice" role="alert" hidden></p>
+
+<main id="home" hidden>
+  <form id="setup-form">
+    <section class="room" id="coach-panel">
+      <div class="coach-intro">
+        <h1 id="coach-name"></h1>
+        <p id="coach-bio"></p>
+        <button id="sample" type="button" class="ghost"></button>
+      </div>
+      <div id="coach-face"></div>
+      <fieldset class="coaches"><legend class="sr">Choose your coach</legend><div id="voices"></div></fieldset>
+    </section>
+    <section class="scenes">
+      <h2>What are you walking into?</h2>
+      <div id="topics"></div>
+      <div class="start">
+        <fieldset class="pace"><legend class="sr">Pace</legend><div id="levels"></div></fieldset>
+        <button class="primary" type="submit" id="start"></button>
+      </div>
+    </section>
+  </form>
+</main>
+
+<main id="talk" hidden>
+  <section class="room" id="conversation" aria-label="Conversation">
+    <div id="talk-head">
+      <a href="#/home" class="ghost">Leave</a>
+      <p id="scene"></p>
+      <button id="notes-toggle" type="button" class="ghost" aria-expanded="false">Findings</button>
+      <button id="finish" type="button" class="ghost">Finish</button>
+    </div>
+    <div id="talk-face"></div>
+    <div id="lines" aria-live="polite"></div>
+    <div id="hint" hidden></div>
+    <canvas id="wave" aria-hidden="true"></canvas>
+    <div id="controls">
+      <button id="stuck" type="button" class="ghost">I'm stuck</button>
+      <button id="mic" class="mic" type="button" aria-pressed="false" aria-label="Speak">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><g class="i-mic"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></g><rect class="i-stop" x="7" y="7" width="10" height="10" rx="1.5"/></svg>
+      </button>
+      <button id="keyboard" type="button" class="ghost" aria-expanded="false">Type</button>
+      <p id="status" role="status"></p>
+      <form id="type-form" hidden>
+        <label for="typed" class="sr">Your answer</label>
+        <input id="typed" autocomplete="off" placeholder="Type your answer" maxlength="8000">
+        <button type="submit" class="ghost">Send</button>
+      </form>
+    </div>
+  </section>
+  <aside id="notes" aria-label="Findings">
+    <div class="notes-head"><h2>Findings</h2><button id="notes-close" type="button" class="ghost">Close</button>
+      <label class="check"><input type="checkbox" id="listen-only"> Listening only: blur the coach's words</label></div>
+    <p id="notes-empty" class="muted"></p>
+    <div id="notes-list"></div>
+  </aside>
+</main>
+
+<main id="report" hidden></main>
+<main id="practice" hidden></main>
+<main id="progress" hidden></main>
+<script type="module" src="/static/app.js?v=7"></script>
+</body>
+</html>
