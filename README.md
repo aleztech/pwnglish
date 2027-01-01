@@ -105,4 +105,6 @@ The coach judges your words, not your pronunciation. It is a local model, so it 
 
 Copyright (C) 2026 Alex Gonzalez. The code is free software under the [GNU AGPL v3.0](LICENSE), with no warranty. You can use, change and share it. If you distribute a modified version, or let others use one over a network, you must offer them its source code under the same licence.
 
+Want it adapted for your team, or need a commercial licence? [Message me on LinkedIn](https://www.linkedin.com/in/alexgonzalezh/).
+
 Models and dependencies are downloaded separately and keep their own licences. One of them, `phonemizer` (used by Kokoro), is GPLv3, which matters if you redistribute the app bundled with its dependencies.
