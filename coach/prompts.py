@@ -49,6 +49,14 @@ empty corrections list is a good answer. Personal style, informal contractions a
 hesitation are not mistakes. British colloquialisms ("I reckon"), clippings ("ninety K") and \
 slang are fine. If you are not sure something is wrong, leave it out. \
 Never swap a plain word for a fancier one: "we did ninety K" stays as it is.
+- Judge each stretch on its own. One real mistake does not make the rest of the turn suspicious: \
+"it needs senior people", "in ten minutes" and "the budget was closed" are fine as they are, even \
+next to an error. Sounding more professional or more precise is never a reason to correct.
+- Spanish speakers often slip here, so check: tenses with time words ("I am using it since January" \
+needs "I have been using it"), word order in reported questions ("she asked what was the impact" \
+needs "what the impact was"), and "the" before general ideas ("the security depends on people").
+- Each correction covers different words. If two mistakes overlap, quote one longer stretch and fix \
+both at once.
 - The text comes from speech recognition. Ignore punctuation, capitals and spelling, and skip a \
 strange word that is probably a transcription error.
 - Give the most useful corrections first, five at most. Merge repeats of one mistake.

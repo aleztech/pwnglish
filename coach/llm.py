@@ -166,6 +166,21 @@ def _plain(text: str) -> str:
     return "".join(c for c in text.lower() if c.isalnum())
 
 
+def _words(text: str) -> str:
+    """The words with a space at each end, so that one phrase can be looked up inside another."""
+    return f" {' '.join(w for w in map(_plain, text.split()) if w)} "
+
+
+def _without_repeats(corrections: list) -> list:
+    """Drop a correction whose words are all inside another one: it is the same mistake twice."""
+    kept = []
+    for c in corrections:
+        if any(_words(c.original) in _words(k.original) for k in kept):
+            continue
+        kept = [k for k in kept if _words(k.original) not in _words(c.original)] + [c]
+    return kept
+
+
 async def review(previous_coach_line: str, learner_text: str) -> Feedback:
     content = (
         f"<coach_line>{previous_coach_line}</coach_line>\n"
@@ -177,6 +192,7 @@ async def review(previous_coach_line: str, learner_text: str) -> Feedback:
         c for c in feedback.corrections
         if not c.native_could_say_it and _plain(c.original) != _plain(c.better)
     ]
+    feedback.corrections = _without_repeats(feedback.corrections)
     if not feedback.corrections:
         feedback.native_version = feedback.repeat_phrase = None
     return feedback
@@ -238,7 +254,8 @@ async def outcome(session: dict, turns: list[dict]) -> Outcome:
     result = await _structured(prompts.OUTCOME, content, Outcome, 1500)
     # Keep only moments that really happened
     said = _plain(" ".join(t["learner"] or "" for t in turns))
-    heard = _plain(" ".join(t["coach"] for t in turns))
+    # The learner had no chance to answer the coach's very last line
+    heard = _plain(" ".join(t["coach"] for t in turns[:-1]))
     result.landed = [m for m in result.landed if _plain(m.quote) and _plain(m.quote) in said]
     result.missed = [m for m in result.missed if _plain(m.question) and _plain(m.question) in heard]
     return result

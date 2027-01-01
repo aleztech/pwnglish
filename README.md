@@ -15,7 +15,7 @@ It is aimed at Spanish speakers who already work in English (B2+/C1) and want to
 - **Try it again:** repeat the same conversation and compare both attempts: what you patched, what is still open and how each one ended.
 - **Your notes stay yours:** they are saved only on the computer running the app, and deleting a meeting deletes every attempt at it, with its notes and findings.
 - **Six animated coaches:** each with their own voice, temper and colour. Their mouth follows the sound, and they react while you talk.
-- **Twenty scenes and topics:** defend a critical finding to a sceptical CISO, take the 3 a.m. ransomware call, face a journalist, resist a vishing call or just talk about the weekend.
+- **Forty-four scenes and topics:** defend a critical finding to a sceptical CISO, take the 3 a.m. ransomware call, make a cold call, present an EDR or a SOC service, disagree with your boss, rent a flat or just talk about the weekend.
 - **Three paces:** Steady, Stretch and Native.
 - **Findings on your own words:** corrections arrive in writing after each answer, with the reason, the Spanish habit behind it and other ways to say it. "I'm stuck" gives you ways to start.
 - **Severity:** unnatural is low, incorrect is high, and incorrect three times or more is critical.

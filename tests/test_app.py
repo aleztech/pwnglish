@@ -1,4 +1,5 @@
 """End to end through the HTTP API against a stand-in for Ollama."""
+import asyncio
 import hashlib
 import json
 import wave
@@ -108,6 +109,29 @@ def test_pointless_corrections_are_dropped(api, monkeypatch, change):
     feedback = next(e["feedback"] for e in events if e["type"] == "feedback")
     assert feedback["corrections"] == [] and feedback["native_version"] is None
     assert api.post(f"/api/sessions/{sid}/finish").json()["frequent_mistakes"] == []
+
+
+def test_the_same_mistake_is_corrected_once():
+    from types import SimpleNamespace as C
+
+    found = [C(original=o) for o in ("have finished", "he", "Have finished the audit,", "the", "the audit")]
+    assert [c.original for c in llm._without_repeats(found)] == ["he", "Have finished the audit,"]
+
+
+def test_the_unanswered_last_question_is_not_held_against_the_learner(monkeypatch):
+    from coach.schemas import Outcome
+
+    async def judged(*_):
+        missed = [{"question": q, "why": "w", "better": "b"} for q in ("What does it cost?", "And who pays?")]
+        return Outcome(landed=[], missed=missed, verdict="Not yet.", decision="not yet")
+
+    monkeypatch.setattr(llm, "_structured", judged)
+    turns = [{"coach": "What does it cost?", "learner": None}, {"coach": "And who pays?", "learner": "It depends."}]
+    session = {"topic": "soc_pitch", "brief": None}
+    result = asyncio.run(llm.outcome(session, [{**t, "feedback": None} for t in turns]))
+    assert [m.question for m in result.missed] == ["What does it cost?"]
+
+
 
 
 def test_long_session_report_keeps_the_latest_turns():

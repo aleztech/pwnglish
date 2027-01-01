@@ -94,8 +94,12 @@ body[data-view=talk] #top { display: none; }
 
 .scenes { --gutter: clamp(1.25rem, 4vw, 3.5rem); background: var(--paper); padding: clamp(1.5rem, 4vw, 3.5rem) var(--gutter) 0; display: flex; flex-direction: column; }
 .scenes h2 { font-size: clamp(1.7rem, 3vw, 2.3rem); }
-.group { margin-top: 1.6rem; }
-.group h3 { color: var(--muted); font-weight: 400; margin-bottom: .3rem; }
+.group { margin-top: 1rem; }
+#groups { display: flex; flex-wrap: wrap; gap: .1rem 1.3rem; margin-top: 1.2rem; }
+.kinds span { display: block; padding: .6rem 0; color: var(--muted); border-bottom: 3px solid transparent; }
+.kinds .pick:hover span { color: inherit; }
+.kinds input:checked + span { color: inherit; font-weight: 600; border-color: var(--accent); }
+.kinds input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }
 .group > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(15.5rem, 1fr)); gap: .3rem .6rem; margin: 0 -.9rem; }
 .group .pick span { display: block; height: 100%; padding: .65rem .9rem; border-radius: 5px; font-size: 1.15rem; line-height: 1.25; }
 .group .pick small { display: block; margin-top: .15rem; font-size: .95rem; color: var(--muted); }
@@ -109,6 +113,7 @@ body[data-view=talk] #top { display: none; }
 #brief :is(input, textarea)::placeholder { color: var(--muted); opacity: 1; }
 #brief p { font-size: .95rem; }
 .source { margin: 1.8rem 0 1rem; font-size: .95rem; color: var(--muted); }
+.source a { display: inline-block; padding: .4rem 0; }
 .start { position: sticky; bottom: 0; margin: auto calc(-1 * var(--gutter)) 0; padding: 1.2rem var(--gutter) max(1.4rem, env(safe-area-inset-bottom)); background: var(--paper); display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; }
 #levels { display: flex; background: var(--floor); border-radius: 999px; padding: .25rem; }
 .pace span { display: block; padding: .5rem 1.1rem; border-radius: 999px; }
@@ -240,7 +245,7 @@ td.level { font: 600 1em/inherit var(--spoken); letter-spacing: 0; }
 .tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--paper); padding: .35rem .7rem; border-radius: 4px; font-size: .95rem; white-space: nowrap; transform: translate(-50%, -140%); }
 .habit { display: grid; grid-template-columns: 1fr auto; gap: .2rem 1rem; padding: .8rem 0; border-bottom: 1px solid var(--line); }
 .habit .fix { margin: 0; } .habit small { color: var(--muted); font-size: .95rem; text-align: right; }
-.table-wrap { overflow-x: auto; }
+.table-wrap { position: relative; overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th { text-align: left; font-weight: 400; color: var(--muted); } th, td { padding: .6rem 1rem .6rem 0; border-bottom: 1px solid var(--line); }
 td:first-child button { text-align: left; padding: 0; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); }

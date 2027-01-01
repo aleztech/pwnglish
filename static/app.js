@@ -840,15 +840,38 @@ function buildHome() {
     choice.title = v.blurb;
     return choice;
   }));
-  $("topics").replaceChildren(...[...new Set(Object.values(topics).map((t) => t.group))].map((name) =>
-    el("div", { className: "group" }, el("h3", { textContent: name }),
-      el("div", {}, ...Object.entries(topics).filter(([, t]) => t.group === name).map(([k, t]) => pick("topic", k, favourite("topic", topics, "sceptical_ciso"), t.label, t.blurb))),
-      "own_meeting" in topics && topics.own_meeting.group === name ? briefForm() : null)));
+  const topic = favourite("topic", topics, "sceptical_ciso");
+  const groups = [...new Set(Object.values(topics).map((t) => t.group))];
+  $("groups").replaceChildren(...groups.map((name) => pick("group", name, topics[topic].group, name)));
+  $("topics").replaceChildren(...groups.map((name) => {
+    const group = el("div", { className: "group" }, el("h3", { className: "sr", textContent: name }),
+      el("div", {}, ...Object.entries(topics).filter(([, t]) => t.group === name).map(([k, t]) => pick("topic", k, topic, t.label, t.blurb))),
+      "own_meeting" in topics && topics.own_meeting.group === name ? briefForm() : null);
+    group.dataset.group = name;
+    return group;
+  }));
   $("setup-form").onchange = (e) => {
     if (e.target.type !== "radio") return; // what is written in the brief is never stored in the browser
-    localStorage.setItem(e.target.name, e.target.value); if (e.target.name === "voice") { player.stop(); showCoach(); } if (e.target.name === "topic") showBrief(true); };
+    if (e.target.name === "group") {
+      showGroup();
+      // The chosen scene must be one you can see
+      const first = document.querySelector(".group:not([hidden]) input[name=topic]");
+      first.checked = true;
+      localStorage.setItem("topic", first.value);
+      return showBrief();
+    }
+    localStorage.setItem(e.target.name, e.target.value);
+    if (e.target.name === "voice") { player.stop(); showCoach(); }
+    if (e.target.name === "topic") showBrief(true);
+  };
   showCoach();
+  showGroup();
   showBrief();
+}
+
+function showGroup() {
+  const name = picked("group");
+  for (const group of document.querySelectorAll(".group")) group.hidden = group.dataset.group !== name;
 }
 
 function briefForm() {
