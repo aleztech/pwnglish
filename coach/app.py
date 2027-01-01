@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from typing import Literal
 from urllib.parse import urlsplit
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Response, UploadFile
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -178,6 +178,11 @@ def save_answer(card_id: int, body: Result):
     return db.card_counts()
 
 
+@app.get("/api/unfinished")
+def unfinished():
+    return {"session": db.unfinished()}
+
+
 @app.post("/api/sessions", status_code=201)
 def new_session(body: NewSession):
     speech.warm_up(body.voice)
@@ -273,6 +278,17 @@ async def turn(session_id: int, body: Turn):
     return StreamingResponse(events(), media_type="application/x-ndjson", background=after)
 
 
+@app.post("/api/sessions/{session_id}/undo")
+def undo(session_id: int):
+    """The microphone misheard, or the learner wants another go at the same question."""
+    if require_session(session_id)["report"]:
+        raise HTTPException(409, "This conversation is finished.")
+    text = db.undo_answer(session_id)
+    if text is None:
+        raise HTTPException(409, "There is no answer to change.")
+    return {"text": text}
+
+
 @app.post("/api/sessions/{session_id}/hint")
 async def hint(session_id: int, background: BackgroundTasks):
     session = require_session(session_id)
@@ -319,8 +335,15 @@ async def transcribe(audio: UploadFile):
 
 
 @app.post("/api/speak")
-async def speak(body: Speech):
-    return Response(await speech.speak(body.text, body.voice, body.speed), media_type="audio/wav")
+async def speak(body: Speech, request: Request):
+    work = asyncio.create_task(speech.speak(body.text, body.voice, body.speed))
+    try:
+        while not (await asyncio.wait({work}, timeout=0.2))[0]:
+            if await request.is_disconnected():
+                return Response(status_code=499)  # the learner moved on: don't keep the next voice waiting
+        return Response(work.result(), media_type="audio/wav")
+    finally:
+        work.cancel()
 
 
 @app.get("/")

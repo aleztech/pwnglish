@@ -259,6 +259,37 @@ def save_feedback(turn_id: int, feedback: dict) -> None:
         _add_cards(con, row["learner"], feedback)
 
 
+def undo_answer(session_id: int) -> str | None:
+    """Take back the latest answer, with the reply and findings it led to. Returns what it said."""
+    with connect() as con:
+        row = con.execute(
+            "SELECT id, learner FROM turns WHERE session_id = ? ORDER BY id DESC LIMIT 1", (session_id,)
+        ).fetchone()
+        if not row or row["learner"] is None:
+            return None
+        said = (row["learner"],)
+        con.execute("DELETE FROM cards WHERE said = ? AND times = 1", said)
+        # A mistake made before as well keeps its card, without quoting this answer
+        con.execute("UPDATE cards SET times = times - 1, said = original WHERE said = ?", said)
+        con.execute("DELETE FROM turns WHERE id = ?", (row["id"],))
+        return row["learner"]
+
+
+def unfinished() -> dict | None:
+    """The latest conversation of the past week left halfway, if nothing has been finished since."""
+    with connect() as con:
+        row = con.execute(
+            """SELECT id, topic, voice, brief, report FROM sessions s
+               WHERE created_at > datetime('now', '-7 days')
+               AND EXISTS (SELECT 1 FROM turns WHERE session_id = s.id AND learner IS NOT NULL)
+               ORDER BY id DESC LIMIT 1"""
+        ).fetchone()
+    if not row or row["report"]:
+        return None
+    brief = json.loads(row["brief"]) if row["brief"] else {}
+    return {"id": row["id"], "topic": row["topic"], "voice": row["voice"], "who": brief.get("who")}
+
+
 def save_report(session_id: int, report: dict) -> None:
     with connect() as con:
         con.execute("UPDATE sessions SET report = ? WHERE id = ?", (json.dumps(report), session_id))

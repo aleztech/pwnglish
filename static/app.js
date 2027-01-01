@@ -51,8 +51,8 @@ async function api(path, init) {
 }
 
 const getJSON = async (path) => (await api(path)).json();
-const postJSON = (path, body) =>
-  api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
+const postJSON = (path, body, signal) =>
+  api(path, { signal, method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
 
 function show(view) {
   const before = VIEWS.indexOf(document.body.dataset.view), now = VIEWS.indexOf(view);
@@ -84,7 +84,8 @@ function setDue(count) {
 
 function setBusy(value, status = IDLE) {
   busy = value;
-  $("mic").disabled = $("finish").disabled = $("stuck").disabled = value;
+  $("mic").disabled = $("finish").disabled = $("stuck").disabled = $("send").disabled = value;
+  $("talk").classList.toggle("busy", value);
   $("status").textContent = status;
   mood(value ? "thinking" : "");
 }
@@ -131,9 +132,19 @@ const player = {
   audio: new Audio(),
   generation: 0,
   chain: Promise.resolve(),
+  queued: 0, // sentences still to be heard
+  abandon: new AbortController(), // calls off the sentences nobody will hear
+
+  count(change) {
+    this.queued = Math.max(0, this.queued + change);
+    document.body.classList.toggle("speaking", this.queued > 0);
+  },
 
   stop() {
     this.generation += 1;
+    this.count(-this.queued);
+    this.abandon.abort();
+    this.abandon = new AbortController();
     this.audio.pause();
     this.release?.();
     this.chain = Promise.resolve();
@@ -141,8 +152,9 @@ const player = {
 
   say(text, voice, speed) {
     const generation = this.generation;
-    const clip = postJSON("/api/speak", { text, voice, speed }).then((r) => r.blob());
+    const clip = postJSON("/api/speak", { text, voice, speed }, this.abandon.signal).then((r) => r.blob());
     clip.catch(() => {}); // reported below, when its turn comes
+    this.count(1);
     this.chain = this.chain.then(async () => {
       if (generation !== this.generation) return;
       try {
@@ -151,6 +163,7 @@ const player = {
       } catch (error) {
         if (generation === this.generation) notice(error.message);
       }
+      if (generation === this.generation) this.count(-1);
     });
   },
 
@@ -310,6 +323,7 @@ const mic = {
     target.setAttribute("aria-pressed", "true");
     target.setAttribute("aria-label", "I've finished");
     this.target = target;
+    this.showDiscard(true);
     return true;
   },
 
@@ -320,6 +334,14 @@ const mic = {
     this.recorder = null;
     this.target.setAttribute("aria-pressed", "false");
     this.target.setAttribute("aria-label", "Speak");
+    this.showDiscard(false);
+  },
+
+  // While recording, the way out takes the place of the help
+  showDiscard(on) {
+    $("discard").hidden = !on;
+    $("stuck").hidden = on;
+    if ($("practice-skip")) $("practice-skip").textContent = on ? "Discard" : "Show me";
   },
 };
 
@@ -339,15 +361,63 @@ function addLine(who, text = "") {
     line.classList.add("now");
     const reveal = button("Show the words", "reveal", () => { body.classList.add("shown"); reveal.remove(); });
     line.append(el("div", { className: "tools" },
-      button("Hear it again", "", () => say(body.textContent)),
-      button("Slower", "", () => say(body.textContent, true)), reveal));
+      button("Hear it again", "again", () => say(body.textContent)),
+      button("Stop", "stop", () => player.stop()),
+      button("Slower", "", () => say(body.textContent, true)),
+      button("Change my answer", "change", takeBack), reveal));
   }
   $("lines").append(line);
+  following = true;
   toEnd();
   return { line, body };
 }
 
-const toEnd = () => { $("lines").scrollTop = $("lines").scrollHeight; };
+// Keeps the latest words in view, unless the learner has scrolled up to read.
+// A line too long to fit stays put at its beginning.
+let following = true;
+let scrolledTo = 0;
+function toEnd() {
+  const box = $("lines"), line = box.querySelector(".now:last-child");
+  line?.classList.toggle("long", line.querySelector("p").textContent.length > 150);
+  if (!following) return;
+  const end = box.scrollHeight - box.clientHeight;
+  box.scrollTop = line ? Math.min(end, line.offsetTop - box.offsetTop - 24) : end;
+  scrolledTo = box.scrollTop;
+}
+$("lines").addEventListener("scroll", () => {
+  const { scrollTop, scrollHeight, clientHeight } = $("lines");
+  if (Math.abs(scrollTop - scrolledTo) > 4) following = scrollHeight - scrollTop - clientHeight < 40;
+}, { passive: true });
+
+// The microphone misheard, or you'd like another go: the answer, its reply and its findings go
+async function takeBack() {
+  if (busy || mic.recorder) return;
+  const id = session.id;
+  notice("");
+  player.stop();
+  setBusy(true, "");
+  try {
+    const { text } = await (await postJSON(`/api/sessions/${id}/undo`)).json();
+    if (session?.id !== id) return;
+    const mine = [...document.querySelectorAll(".line.you")].at(-1);
+    mine.note?.remove();
+    mine.nextElementSibling?.remove();
+    mine.remove();
+    document.querySelector("#lines .line:last-child")?.classList.add("now");
+    $("notes-empty").hidden = $("notes-list").childElementCount > 0;
+    $("notes-empty").textContent = NO_NOTES;
+    countFindings();
+    setBusy(false, "Fix the words and press Send, or say it again.");
+    showTyping(true);
+    $("typed").value = text;
+    following = true;
+    toEnd();
+  } catch (error) {
+    if (session?.id !== id) return;
+    notice(error.message);
+    setBusy(false);
+  }
+}
 
 async function* readLines(response) {
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -400,6 +470,8 @@ async function exchange(text) {
           $("notes-empty").textContent = "Reading your last answer…";
           $("notes-empty").hidden = false;
         }
+      } else if (event.type.startsWith("feedback") && !mine.line.isConnected) {
+        // taken back while it was being read
       } else if (event.type === "feedback") {
         $("notes-empty").hidden = true;
         addFeedback(event.feedback, mine.body, true);
@@ -453,6 +525,16 @@ async function toggleTalk() {
   if (started) $("status").textContent = "Listening. Pauses are fine. Press again when you've finished.";
 }
 
+function discard() {
+  if (!mic.recorder) return;
+  const practising = mic.target !== $("mic");
+  mic.stop(true);
+  if (practising) return ($("practice").querySelector("[role=status]").textContent = "Discarded. Say it when you're ready.");
+  mood("");
+  $("status").textContent = "Discarded. Start again when you're ready.";
+  $("mic").focus({ preventScroll: true });
+}
+$("discard").onclick = discard;
 $("mic").onclick = toggleTalk;
 $("keyboard").onclick = () => showTyping($("type-form").hidden);
 $("type-form").onsubmit = (e) => {
@@ -680,11 +762,16 @@ function addFeedback(f, body, fresh = false) {
   }
   if (f.expressions.length) note.append(el("h3", { textContent: "Worth stealing" }), renderExpressions(f.expressions));
   if (f.repeat_phrase && f.repeat_phrase !== f.native_version) phrase("Say this aloud", f.repeat_phrase);
+  body.parentElement.note = note;
   $("notes-list").prepend(note);
   $("notes-body").scrollTop = 0;
   const atEnd = $("lines").scrollHeight - $("lines").scrollTop - $("lines").clientHeight < 80;
   markUp(body, f.corrections, cards, fresh);
   if (atEnd) toEnd();
+  countFindings();
+}
+
+function countFindings() {
   const count = document.querySelectorAll("#notes-list .fix").length;
   $("notes-toggle").textContent = count ? `Findings (${count})` : "Findings";
 }
@@ -815,7 +902,8 @@ function practise(cards, index, intervals) {
   talk.disabled = false;
   const typed = el("input", { placeholder: "Or type it and press Enter", autocomplete: "off" });
   typed.setAttribute("aria-label", "Type your answer");
-  const reveal = button("Show me", "ghost", () => finish(null));
+  const reveal = button("Show me", "ghost", () => (mic.recorder ? discard() : finish(null)));
+  reveal.id = "practice-skip";
   const act = el("div", { className: "card-act" }, talk, status, typed, reveal);
 
   const finish = async (heard) => {
@@ -945,7 +1033,7 @@ async function openProgress() {
           el("th", { textContent: "Words", className: "num" }), el("th", { textContent: "Per 100", className: "num" }), el("th", { textContent: "Level", className: "num" }), el("th", { textContent: "Result", className: "hide-small" }), el("th", {}, el("span", { className: "sr", textContent: "Delete" })))),
         el("tbody", {}, ...[...p.sessions].reverse().map((s) => el("tr", {},
           el("td", {}, button(s.who ?? options.topics[s.topic]?.label ?? s.topic, "", () => { location.hash = `/session-${s.id}`; })), cell(day(s.created_at)),
-          cell(options.voices[s.voice]?.label, "hide-small"), cell(s.words.toLocaleString("en-GB"), "num"), cell(s.rate, "num"), cell(s.level, "num level"), cell(DECISIONS[s.decision], "hide-small"),
+          cell(options.voices[s.voice]?.label, "hide-small"), cell(s.words.toLocaleString("en-GB"), "num"), cell(s.rate, "num"), cell(s.level, "num level"), cell(s.level ? DECISIONS[s.decision] : "Not finished", "hide-small"),
           el("td", { className: "num" }, button("Delete", "link", async () => { if (await remove(s.id, s.who)) openProgress(); }))))))))))));
 }
 
@@ -1095,6 +1183,18 @@ async function openSession(id) {
   return details;
 }
 
+// A conversation you left halfway is waiting on the front page
+async function offerToResume() {
+  const { session: left } = await getJSON("/api/unfinished").catch(() => ({ session: null })); // only a convenience
+  $("resume").hidden = !left;
+  if (!left) return;
+  const portrait = face(left.voice, "");
+  portrait.dataset.coach = left.voice;
+  $("resume").href = `#/session-${left.id}`;
+  $("resume").replaceChildren(portrait, el("span", {}, el("strong", { textContent: `You left ${options.voices[left.voice].label} waiting` }),
+    el("small", { textContent: left.who ?? options.topics[left.topic]?.label ?? "" })), el("b", { textContent: "Carry on" }));
+}
+
 async function route() {
   mic.stop(true);
   player.stop();
@@ -1106,6 +1206,7 @@ async function route() {
     showCoach();
     if (page === "practice") return await openPractice();
     if (page === "progress") return await openProgress();
+    await offerToResume();
     show("home");
     const row = $("groups"), chosen = row.querySelector(":checked").parentElement;
     row.scrollLeft = chosen.offsetLeft - (row.clientWidth - chosen.offsetWidth) / 2;
@@ -1120,7 +1221,10 @@ addEventListener("hashchange", route);
 addEventListener("scroll", () => document.body.classList.toggle("scrolled", scrollY > 4), { passive: true });
 
 addEventListener("keydown", (e) => {
-  if (e.key === "Escape") return toggleNotes(false);
+  if (e.key === "Escape") {
+    if ($("conversation").inert) return toggleNotes(false);
+    return mic.recorder ? discard() : player.stop();
+  }
   if (e.code !== "Space" || e.repeat || e.target.closest("input, textarea, button, a, [role=button]")) return;
   const target = !$("talk").hidden ? $("mic") : $("practice-mic");
   if (!target?.offsetParent || target.disabled) return;

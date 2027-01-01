@@ -203,6 +203,25 @@ def test_speech_round_trip(api):
     assert "don't agree" in heard
 
 
+def test_speech_nobody_waits_for_is_called_off(api, monkeypatch):
+    cancelled = []
+
+    async def slow(*_):
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            cancelled.append(True)
+            raise
+
+    async def gone(_):
+        return True
+
+    monkeypatch.setattr(speech, "speak", slow)
+    monkeypatch.setattr("starlette.requests.Request.is_disconnected", gone)
+    assert api.post("/api/speak", json={"text": "Hello.", "voice": "bf_emma"}).status_code == 499
+    assert cancelled == [True]
+
+
 def test_missing_speech_models(api, monkeypatch, tmp_path):
     monkeypatch.setattr(config, "MODELS_DIR", tmp_path)
     response = api.post("/api/speak", json={"text": "Hi", "voice": "bf_emma"})
@@ -255,6 +274,42 @@ def test_older_sessions_get_cards(api):
         con.execute("DELETE FROM cards")
     db.init()
     assert db.card_counts()["total"] == 2
+
+
+def test_an_answer_can_be_taken_back(api):
+    sid = start(api)
+    turn(api, sid)
+    assert api.post(f"/api/sessions/{sid}/undo").status_code == 409  # nothing said yet
+    turn(api, sid, "He don't want to pay.")
+    turn(api, sid, "He don't want two pay.")  # misheard, with the same mistakes
+    assert {c["times"] for c in api.get("/api/practice").json()["cards"]} == {2}
+
+    assert api.post(f"/api/sessions/{sid}/undo").json() == {"text": "He don't want two pay."}
+    assert [t["learner"] for t in api.get(f"/api/sessions/{sid}").json()["turns"]] == [None, "He don't want to pay."]
+    cards = api.get("/api/practice").json()["cards"]
+    assert {c["times"] for c in cards} == {1} and not any("two pay" in c["said"] for c in cards)
+
+    turn(api, sid, "He won't pay.")
+    api.post(f"/api/sessions/{sid}/finish")
+    assert api.post(f"/api/sessions/{sid}/undo").status_code == 409
+
+
+def test_taking_back_the_only_answer_leaves_no_findings(api):
+    sid = start(api)
+    turn(api, sid)
+    turn(api, sid, "He don't want to pay.")
+    api.post(f"/api/sessions/{sid}/undo")
+    assert api.get("/api/practice").json()["total"] == 0
+
+
+def test_a_conversation_left_halfway_is_offered_again(api):
+    sid = start(api)
+    turn(api, sid)
+    assert api.get("/api/unfinished").json()["session"] is None  # nobody answered it
+    turn(api, sid, "He don't want to pay.")
+    assert api.get("/api/unfinished").json()["session"] == {"id": sid, "topic": "sales", "voice": "bf_emma", "who": None}
+    api.post(f"/api/sessions/{sid}/finish")
+    assert api.get("/api/unfinished").json()["session"] is None
 
 
 def test_hint(api):
