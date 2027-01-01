@@ -10,7 +10,7 @@
 <link rel="icon" href="/static/icon.svg">
 <link rel="apple-touch-icon" href="/static/icon-180.png">
 <link rel="manifest" href="/static/manifest.webmanifest">
-<link rel="stylesheet" href="/static/style.css?v=9">
+<link rel="stylesheet" href="/static/style.css?v=11">
 </head>
 <body data-view="home" data-coach="bf_emma">
 <header id="top">
@@ -21,7 +21,7 @@
     <a href="#/progress">Progress</a>
   </nav>
 </header>
-<p id="notice" role="alert" hidden></p>
+<div id="notice" role="alert" hidden></div>
 
 <main id="home" hidden>
   <form id="setup-form">
@@ -73,17 +73,20 @@
       </form>
     </div>
   </section>
+  <div id="scrim"></div>
   <aside id="notes" aria-label="Findings">
-    <div class="notes-head"><h2>Findings</h2><button id="notes-close" type="button" class="ghost">Close</button>
+    <div class="notes-head"><i class="grabber"></i><h2>Findings</h2><button id="notes-close" type="button" class="ghost">Close</button>
       <label class="check"><input type="checkbox" id="listen-only"> Listening only: blur the coach's words</label></div>
-    <p id="notes-empty" class="muted"></p>
-    <div id="notes-list"></div>
+    <div id="notes-body">
+      <p id="notes-empty" class="muted"></p>
+      <div id="notes-list"></div>
+    </div>
   </aside>
 </main>
 
 <main id="report" hidden></main>
 <main id="practice" hidden></main>
 <main id="progress" hidden></main>
-<script type="module" src="/static/app.js?v=9"></script>
+<script type="module" src="/static/app.js?v=11"></script>
 </body>
 </html>

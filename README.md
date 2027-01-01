@@ -91,7 +91,6 @@ tailscale serve --bg --https=8795 http://127.0.0.1:8795
 | Server and storage | Python 3.12, FastAPI and SQLite |
 | Interface | Plain HTML, CSS and JavaScript, with no framework or build step |
 | Coach portraits | [Lorelei](https://www.dicebear.com/styles/lorelei/) by Lisa Wischofsky (CC0 1.0), drawn with DiceBear and animated here |
-| Typefaces | Bricolage Grotesque and Instrument Sans (SIL OFL 1.1), included |
 
 Corrections are requested after the reply, because both share the GPU and the voice comes first. Conversations stay in `data/coach.db`. Audio is never stored.
 

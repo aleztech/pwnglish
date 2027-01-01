@@ -20,8 +20,20 @@ let busy = false;
 // ---------- Helpers ----------
 
 function notice(message) {
-  $("notice").textContent = message || "";
+  // The words stay while it leaves, so it doesn't go out blank
+  if (message) $("notice").replaceChildren(el("span", { textContent: message }), button("OK", "ghost", () => notice("")));
   $("notice").hidden = !message;
+}
+
+// ---------- Movement ----------
+
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+const SPRING = getComputedStyle(document.documentElement).getPropertyValue("--spring").trim();
+const EASING = CSS.supports("transition-timing-function", SPRING) ? SPRING : "ease-out";
+
+// Brings something in from where it was; with reduced motion it only fades
+function arrive(node, from) {
+  node.animate([{ opacity: 0, ...(calm.matches ? {} : from) }, {}], { duration: calm.matches ? 200 : 450, easing: EASING });
 }
 
 async function api(path, init) {
@@ -43,6 +55,7 @@ const postJSON = (path, body) =>
   api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
 
 function show(view) {
+  const before = VIEWS.indexOf(document.body.dataset.view), now = VIEWS.indexOf(view);
   for (const id of VIEWS) $(id).hidden = id !== view;
   document.body.dataset.view = view;
   for (const link of document.querySelectorAll("nav a")) {
@@ -50,12 +63,18 @@ function show(view) {
     else link.removeAttribute("aria-current");
   }
   scrollTo(0, 0);
+  // Sections sit side by side, as in the bar above, so they come from their own side
+  if (now !== before) arrive($(view), view === "talk" ? { scale: 0.97 } : { translate: `${now > before ? 28 : -28}px 0` });
 }
 
 function setCoach(voice) {
   document.body.dataset.coach = voice;
-  document.querySelector("meta[name=theme-color]").content =
-    getComputedStyle(document.body).getPropertyValue("--room").trim();
+  // Read from a probe: the body is still on its way from the previous colour
+  const probe = el("i");
+  probe.dataset.coach = voice;
+  document.documentElement.append(probe);
+  document.querySelector("meta[name=theme-color]").content = getComputedStyle(probe).getPropertyValue("--room").trim();
+  probe.remove();
 }
 
 function setDue(count) {
@@ -208,18 +227,26 @@ const wave = {
       const pen = canvas.getContext("2d");
       pen.scale(scale, scale);
       pen.strokeStyle = getComputedStyle(canvas).color;
-      pen.lineWidth = 2.5;
       pen.lineJoin = pen.lineCap = "round";
-      pen.beginPath();
-      const points = 90;
-      for (let i = 0; i <= points; i++) {
-        const at = i / points;
-        const swell = Math.sin(Math.PI * at) ** 2; // still at the edges, alive in the middle
-        const sample = samples[Math.floor(at * (samples.length - 1))] / (rms * 2.2 || 1);
-        const y = tall / 2 + Math.max(-1, Math.min(1, sample)) * this.height * swell * (tall / 2 - 3);
-        pen[i ? "lineTo" : "moveTo"](at * width, y);
+      // The voice and two echoes of it, drawn as curves
+      const points = 44;
+      for (const [size, alpha, line] of [[0.45, 0.25, 1.5], [0.72, 0.45, 1.5], [1, 1, 2.25]]) {
+        const at = (i) => {
+          const swell = Math.sin((Math.PI * i) / points) ** 2; // still at the edges, alive in the middle
+          const sample = samples[Math.floor((i / points) * (samples.length - 1))] / (rms * 2.2 || 1);
+          return [(i / points) * width, tall / 2 + Math.max(-1, Math.min(1, sample)) * this.height * swell * size * (tall / 2 - 3)];
+        };
+        pen.globalAlpha = alpha;
+        pen.lineWidth = line;
+        pen.beginPath();
+        pen.moveTo(0, tall / 2);
+        for (let i = 1; i < points; i++) {
+          const [x, y] = at(i), [nextX, nextY] = at(i + 1);
+          pen.quadraticCurveTo(x, y, (x + nextX) / 2, (y + nextY) / 2);
+        }
+        pen.lineTo(width, tall / 2);
+        pen.stroke();
       }
-      pen.stroke();
     }
     if (analyser || this.height > 0.01) requestAnimationFrame(() => this.draw());
     else { this.running = false; this.height = 0; speak(0); }
@@ -471,13 +498,117 @@ $("finish").onclick = async () => {
   }
 };
 $("listen-only").onchange = (e) => $("talk").classList.toggle("listen-only", e.target.checked);
-function toggleNotes(open = !$("talk").classList.contains("show-notes")) {
+
+// On a narrow screen the findings are a sheet: it follows the finger, keeps its speed
+// when let go and can be caught halfway. On a wide one they are always in view.
+const narrow = matchMedia("(max-width: 900px)");
+const sheet = {
+  y: 0, // distance from fully open, in px
+  speed: 0, // px per second
+  height: 0,
+  goal: 0,
+  frame: 0,
+
+  place(y) {
+    this.y = y;
+    $("notes").style.transform = `translateY(${y}px)`;
+    $("talk").style.setProperty("--sheet", Math.max(0, Math.min(1, 1 - y / this.height)));
+  },
+
+  settle() {
+    cancelAnimationFrame(this.frame);
+    this.frame = this.speed = 0;
+    this.place(this.goal);
+    $("talk").classList.toggle("sheet-on", this.goal === 0);
+  },
+
+  // Starts from wherever it is and however fast it's going. Only a throw may bounce.
+  spring(damping = 1) {
+    cancelAnimationFrame(this.frame);
+    const stiffness = ((2 * Math.PI) / 0.32) ** 2;
+    let last = performance.now();
+    const step = (now) => {
+      let left = Math.min(0.05, Math.max(0, now - last) / 1000);
+      last = now;
+      for (; left > 0; left -= 0.004) {
+        const dt = Math.min(left, 0.004);
+        this.speed += (-stiffness * (this.y - this.goal) - 2 * damping * Math.sqrt(stiffness) * this.speed) * dt;
+        this.y += this.speed * dt;
+      }
+      if (Math.abs(this.y - this.goal) < 0.5 && Math.abs(this.speed) < 20) return this.settle();
+      this.place(this.y);
+      this.frame = requestAnimationFrame(step);
+    };
+    this.frame = requestAnimationFrame(step);
+  },
+
+  to(open, damping) {
+    const shut = !$("talk").classList.contains("sheet-on");
+    this.height = $("notes").offsetHeight || innerHeight;
+    this.goal = open ? 0 : this.height;
+    if (shut) this.place(this.height);
+    if (!open && shut) return;
+    $("talk").classList.add("sheet-on");
+    if (calm.matches) { if (open && shut) arrive($("notes")); return this.settle(); }
+    this.spring(damping);
+  },
+};
+
+function toggleNotes(open = !$("talk").classList.contains("show-notes"), damping) {
   $("talk").classList.toggle("show-notes", open);
   $("notes-toggle").setAttribute("aria-expanded", open);
+  const covers = narrow.matches && !$("talk").hidden;
+  $("conversation").inert = covers && open;
+  if (!covers) {
+    cancelAnimationFrame(sheet.frame);
+    $("talk").classList.remove("sheet-on");
+    $("talk").style.removeProperty("--sheet");
+    $("notes").style.transform = "";
+    return;
+  }
+  const inside = $("notes").contains(document.activeElement);
+  sheet.to(open, damping);
+  if (open) $("notes-close").focus({ preventScroll: true });
+  else if (inside) $("notes-toggle").focus({ preventScroll: true });
+}
+narrow.onchange = () => toggleNotes(false);
+
+{
+  const head = document.querySelector(".notes-head");
+  let drag = null;
+  head.onpointerdown = (e) => {
+    if (!narrow.matches || !e.isPrimary || e.button) return;
+    cancelAnimationFrame(sheet.frame); // caught, even in mid-flight
+    drag = { from: e.clientY, grip: sheet.y - e.clientY, moving: false, trail: [[e.timeStamp, e.clientY]] };
+  };
+  head.onpointermove = (e) => {
+    if (!drag || !e.isPrimary) return;
+    if (!drag.moving) {
+      if (Math.abs(e.clientY - drag.from) < 8) return;
+      drag.moving = true;
+      drag.grip += drag.from - e.clientY; // no jump when the drag begins
+      head.setPointerCapture(e.pointerId);
+    }
+    drag.trail = [...drag.trail.filter(([t]) => e.timeStamp - t < 80), [e.timeStamp, e.clientY]];
+    const y = drag.grip + e.clientY;
+    // Past the top it resists more and more instead of stopping dead
+    sheet.place(y < 0 ? (y * sheet.height * 0.55) / (sheet.height - 0.55 * y) : y);
+  };
+  const release = (e) => {
+    if (!drag) return;
+    const { moving, trail } = drag;
+    drag = null;
+    if (!moving) return sheet.spring(); // a tap: carry on to where it was going
+    const recent = trail.filter(([t]) => e.timeStamp - t < 80);
+    const [t, y] = recent[0] ?? [e.timeStamp, e.clientY];
+    sheet.speed = e.timeStamp > t ? ((e.clientY - y) / (e.timeStamp - t)) * 1000 : 0;
+    const landing = sheet.y + (sheet.speed / 1000) * (0.998 / (1 - 0.998)); // where the throw would end
+    toggleNotes(landing < sheet.height / 2, Math.abs(sheet.speed) > 300 ? 0.8 : 1);
+  };
+  head.onpointerup = head.onpointercancel = release;
 }
 $("notes-toggle").onclick = (e) => { e.stopPropagation(); toggleNotes(); };
-$("conversation").addEventListener("click", () => toggleNotes(false));
-
+$("scrim").onclick = () => toggleNotes(false);
 $("notes-close").onclick = () => toggleNotes(false);
 
 // ---------- Findings: a mistake is a vulnerability, fixing it is a patch ----------
@@ -550,7 +681,7 @@ function addFeedback(f, body, fresh = false) {
   if (f.expressions.length) note.append(el("h3", { textContent: "Worth stealing" }), renderExpressions(f.expressions));
   if (f.repeat_phrase && f.repeat_phrase !== f.native_version) phrase("Say this aloud", f.repeat_phrase);
   $("notes-list").prepend(note);
-  $("notes").scrollTop = 0;
+  $("notes-body").scrollTop = 0;
   const atEnd = $("lines").scrollHeight - $("lines").scrollTop - $("lines").clientHeight < 80;
   markUp(body, f.corrections, cards, fresh);
   if (atEnd) toEnd();
@@ -684,7 +815,6 @@ function practise(cards, index, intervals) {
   talk.disabled = false;
   const typed = el("input", { placeholder: "Or type it and press Enter", autocomplete: "off" });
   typed.setAttribute("aria-label", "Type your answer");
-  typed.style.cssText = "width:min(24rem,100%);padding:.55rem 1.1rem;border:0;border-radius:999px;background:var(--paper);color:var(--ink)";
   const reveal = button("Show me", "ghost", () => finish(null));
   const act = el("div", { className: "card-act" }, talk, status, typed, reveal);
 
@@ -799,8 +929,8 @@ async function openProgress() {
   const rated = p.sessions.filter((s) => s.rate !== null && s.words >= 30);
   const wide = (node) => { node.classList.add("wide"); return node; };
   const cell = (text, className = "") => el("td", { textContent: text ?? "–", className });
-  $("progress").append(el("div", { className: "sheet" },
-    el("h1", { className: "headline", textContent: `You've spoken ${plural(words, "word")} in ${plural(p.sessions.length, "conversation")}.` }),
+  $("progress").append(el("h1", { className: "headline", textContent: `You've spoken ${plural(words, "word")} in ${plural(p.sessions.length, "conversation")}.` }),
+    el("div", { className: "sheet" },
     statusBar(p.practice),
     el("div", { className: "columns" },
       wide(section("Findings per 100 words", rated.length > 1 ? chart(rated)
@@ -854,6 +984,8 @@ function buildHome() {
     if (e.target.type !== "radio") return; // what is written in the brief is never stored in the browser
     if (e.target.name === "group") {
       showGroup();
+      arrive(document.querySelector(".group:not([hidden])"), { translate: "0 10px" });
+      e.target.parentElement.scrollIntoView({ block: "nearest", inline: "center", behavior: calm.matches ? "auto" : "smooth" });
       // The chosen scene must be one you can see
       const first = document.querySelector(".group:not([hidden]) input[name=topic]");
       first.checked = true;
@@ -861,7 +993,12 @@ function buildHome() {
       return showBrief();
     }
     localStorage.setItem(e.target.name, e.target.value);
-    if (e.target.name === "voice") { player.stop(); showCoach(); }
+    if (e.target.name === "voice") {
+      player.stop();
+      showCoach();
+      arrive($("coach-face").firstChild, { translate: "0 14%" });
+      arrive(document.querySelector(".coach-intro"));
+    }
     if (e.target.name === "topic") showBrief(true);
   };
   showCoach();
@@ -970,6 +1107,8 @@ async function route() {
     if (page === "practice") return await openPractice();
     if (page === "progress") return await openProgress();
     show("home");
+    const row = $("groups"), chosen = row.querySelector(":checked").parentElement;
+    row.scrollLeft = chosen.offsetLeft - (row.clientWidth - chosen.offsetWidth) / 2;
     if (!options.ready.model) notice("The language model isn't available. Open Ollama and reload this page, or restart Pwnglish to install it.");
     else if (!options.ready.speech) notice("The speech models weren't found. Restart Pwnglish to download them, or type your answers.");
   } catch (error) {
@@ -978,6 +1117,7 @@ async function route() {
   }
 }
 addEventListener("hashchange", route);
+addEventListener("scroll", () => document.body.classList.toggle("scrolled", scrollY > 4), { passive: true });
 
 addEventListener("keydown", (e) => {
   if (e.key === "Escape") return toggleNotes(false);
